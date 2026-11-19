@@ -1,6 +1,7 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 #include <chrono>
 #include <random>
 
@@ -152,6 +153,21 @@ int main()
         double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         char m[120]; snprintf (m, sizeof m, "%.0f Hz: 10 s de audio en %.2f s  (CPU ~%.1f%% de un nucleo)", rate, secs, 10.0 * 0 + secs / 10.0 * 100.0);
         CHECK (finiteBuf (o) && secs < 10.0, m);
+    }
+
+    if (auto* dir = std::getenv ("VF_SNAPSHOT_DIR"))   // capturas de la interfaz (opcional)
+    {
+        VoxForgeProcessor ui; ui.setPlayConfigDetails (2, 2, sr, 480); ui.prepareToPlay (sr, 480); ui.loadPreset (1);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (ui.createEditor());
+        auto* e = static_cast<VoxForgeEditor*> (ed.get());
+        for (int pg = 0; pg < 4; ++pg)
+        {
+            e->showPage (pg);
+            auto img = e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f);
+            juce::File f = juce::File (dir).getChildFile ("page" + juce::String (pg) + ".png");
+            juce::FileOutputStream os (f); os.setPosition (0); os.truncate();
+            juce::PNGImageFormat().writeImageToStream (img, os);
+        }
     }
 
     printf("\n%s (%d fallos)\n", failures == 0 ? "TODO OK" : "HAY FALLOS", failures);

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "Help.h"
 
 namespace ui
 {
@@ -95,13 +96,13 @@ using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
 using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
 using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
-class KnobControl : public juce::Component
+class KnobControl : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     KnobControl (juce::AudioProcessorValueTreeState& s, const char* id, const juce::String& name, Colour accent)
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 74, 16);
+        slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 16);
         slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
         slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
         slider.setPopupDisplayEnabled (false, false, nullptr);
@@ -111,13 +112,21 @@ public:
         label.setColour (juce::Label::textColourId, dim);
         addAndMakeVisible (slider); addAndMakeVisible (label);
         att = std::make_unique<SliderAtt> (s, id, slider);
+        auto tip = helpFor (id); if (tip.isEmpty()) tip = name;
+        setTooltip (tip); slider.setTooltip (tip); label.setTooltip (tip);
     }
-    void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (15)); slider.setBounds (r); }
+    // etiqueta + perilla + valor forman un bloque compacto centrado en la celda
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto b = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 120), juce::jmin (r.getHeight(), 116));
+        label.setBounds (b.removeFromTop (15)); slider.setBounds (b);
+    }
 private:
     juce::Slider slider; juce::Label label; std::unique_ptr<SliderAtt> att;
 };
 
-class ComboControl : public juce::Component
+class ComboControl : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ComboControl (juce::AudioProcessorValueTreeState& s, const char* id, const juce::String& name)
@@ -129,18 +138,21 @@ public:
         if (auto* pc = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id))) box.addItemList (pc->choices, 1);
         addAndMakeVisible (label); addAndMakeVisible (box);
         att = std::make_unique<ComboAtt> (s, id, box);
+        auto tip = helpFor (id); if (tip.isEmpty()) tip = name;
+        setTooltip (tip); box.setTooltip (tip); label.setTooltip (tip);
     }
     void resized() override
     {
         auto r = getLocalBounds().reduced (6, 0);
-        label.setBounds (r.removeFromTop (15));
-        box.setBounds (r.withSizeKeepingCentre (r.getWidth(), 26).withY (r.getCentreY() - 6));
+        int top = juce::jmax (0, (r.getHeight() - 116) / 2);          // misma altura de etiqueta que las perillas
+        label.setBounds (r.getX(), r.getY() + top, r.getWidth(), 15);
+        box.setBounds (r.getX(), juce::jmin (r.getY() + top + 44, r.getBottom() - 26), r.getWidth(), 26);
     }
 private:
     juce::Label label; juce::ComboBox box; std::unique_ptr<ComboAtt> att;
 };
 
-class ToggleControl : public juce::Component
+class ToggleControl : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ToggleControl (juce::AudioProcessorValueTreeState& s, const char* id, const juce::String& name, Colour accent)
@@ -149,14 +161,20 @@ public:
         bt.setColour (juce::ToggleButton::tickColourId, accent);
         addAndMakeVisible (bt);
         att = std::make_unique<ButtonAtt> (s, id, bt);
+        auto tip = helpFor (id); if (tip.isEmpty()) tip = name;
+        setTooltip (tip); bt.setTooltip (tip);
     }
-    void resized() override { bt.setBounds (getLocalBounds().withSizeKeepingCentre (getWidth() - 6, 34)); }
+    void resized() override
+    {
+        int top = juce::jmax (0, (getHeight() - 116) / 2);
+        bt.setBounds (6, top + 15 + 42 - 17, getWidth() - 12, 34);
+    }
 private:
     juce::ToggleButton bt; std::unique_ptr<ButtonAtt> att;
 };
 
 // Panel con titulo, boton de encendido opcional y cuadricula de controles
-class SectionPanel : public juce::Component
+class SectionPanel : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     SectionPanel (juce::AudioProcessorValueTreeState& s, const juce::String& t, Colour c, const char* powerId = nullptr, int columns = 3)
@@ -169,6 +187,8 @@ public:
             power->setColour (juce::ToggleButton::tickColourId, accent);
             addAndMakeVisible (*power);
             powerAtt = std::make_unique<ButtonAtt> (apvts, powerId, *power);
+            auto tip = helpFor (powerId);
+            if (tip.isNotEmpty()) { setTooltip (tip); power->setTooltip (tip); }
         }
     }
     juce::Component* addKnob (const char* id, const juce::String& name, bool sharePrev = false)
@@ -217,19 +237,20 @@ private:
 };
 
 // ---------------------------------------------------------------- medidores
-class LevelMeter : public juce::Component, private juce::Timer
+class LevelMeter : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     enum Type { Level, Reduction, Signed };
     LevelMeter (std::function<float()> src, Type t, const juce::String& n, Colour c)
-        : source (std::move (src)), type (t), name (n), colour (c) { startTimerHz (30); }
+        : source (std::move (src)), type (t), name (n), colour (c) { shown = (t == Level ? -100.f : 0.f); startTimerHz (30); }
+    void setHelp (const juce::String& h) { setTooltip (h); }
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         g.setColour (dim); g.setFont (juce::Font (juce::FontOptions (11.f)));
-        g.drawText (name, r.removeFromLeft (46.f), juce::Justification::centredLeft);
+        g.drawText (name, r.removeFromLeft (58.f), juce::Justification::centredLeft);
         r = r.reduced (0.f, 3.f);
-        g.setColour (Colour (0xff101216)); g.fillRoundedRectangle (r, 3.f);
+        g.setColour (Colour (0xff2a2f38)); g.fillRoundedRectangle (r, 3.f);
         g.setColour (colour);
         if (type == Level)
         {
@@ -259,14 +280,18 @@ private:
         else               shown = shown * 0.7f + v * 0.3f;
         repaint();
     }
-    std::function<float()> source; Type type; juce::String name; Colour colour; float shown = -100.f;
+    std::function<float()> source; Type type; juce::String name; Colour colour; float shown = 0.f;
 };
 
 // ---------------------------------------------------------------- Display de EQ interactivo
-class EQDisplay : public juce::Component, private juce::Timer
+class EQDisplay : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
-    explicit EQDisplay (VoxForgeProcessor& p) : proc (p) { startTimerHz (30); }
+    explicit EQDisplay (VoxForgeProcessor& p) : proc (p)
+    {
+        setTooltip (juce::String::fromUTF8 ("CURVA DE EQ: arrastra cada punto (1 a 6). Horizontal = frecuencia, vertical = ganancia (sube/baja). Rueda del mouse = Q (ancho). Doble clic = ganancia a 0."));
+        startTimerHz (30);
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -397,10 +422,10 @@ public:
     ~VoxForgeEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void showPage (int);
 
 private:
     void timerCallback() override;
-    void showPage (int);
     template <typename T> T* mk (std::unique_ptr<T>& slot, std::unique_ptr<T> v, juce::Component& parent)
     { slot = std::move (v); parent.addAndMakeVisible (*slot); return slot.get(); }
 
@@ -420,7 +445,10 @@ private:
     std::unique_ptr<ui::SectionPanel> satP, airP, dblP; juce::Label infoLabel;              // color
     std::unique_ptr<ui::SectionPanel> dlyP, revP;                                           // espacio
     juce::Component *dlyNoteL = nullptr, *dlyNoteR = nullptr, *dlyTimeL = nullptr, *dlyTimeR = nullptr;
-    bool lastSync = true;
+    int lastSyncState = -1;
+    juce::Label hintLabel; juce::String lastHint;
+    void updateHint();
+    void updateDelayView();
 
     // barra master
     std::unique_ptr<ui::SectionPanel> masterP, limP;

@@ -42,6 +42,8 @@ target_sources(VoxForge PRIVATE
   Source/PluginProcessor.cpp
   Source/PluginEditor.cpp)
 
+target_compile_options(VoxForge PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
 target_compile_definitions(VoxForge PUBLIC
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
@@ -63,5 +65,6 @@ if(VOXFORGE_BUILD_TESTS)
   target_sources(VoxForgeTest PRIVATE tests/DspTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
   target_compile_definitions(VoxForgeTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
   target_include_directories(VoxForgeTest PRIVATE Source)
+  target_compile_options(VoxForgeTest PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
   target_link_libraries(VoxForgeTest PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()

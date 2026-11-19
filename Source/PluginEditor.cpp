@@ -44,13 +44,30 @@ VoxForgeEditor::VoxForgeEditor (VoxForgeProcessor& p) : juce::AudioProcessorEdit
     mDeess = std::make_unique<LevelMeter> ([ap] { return ap->deess.load(); }, LevelMeter::Reduction, "DE-ESS",  cSpace);
     mRider = std::make_unique<LevelMeter> ([ap] { return ap->rider.load(); }, LevelMeter::Signed,    "RIDER",   cMaster);
     for (auto* m : { mIn.get(), mOut.get() }) addAndMakeVisible (m);
+    mIn->setHelp (juce::String::fromUTF8 ("INPUT: nivel de entrada (pico) después de la ganancia de entrada. Intenta que no llegue al rojo."));
+    mOut->setHelp (juce::String::fromUTF8 ("OUTPUT: nivel de salida final (pico). El limitador evita que pase del techo."));
+    mComp->setHelp (juce::String::fromUTF8 ("COMP GR: cuántos dB está bajando el compresor en este momento (gain reduction). 3-6 dB suele ser un buen valor para voz."));
+    mDeess->setHelp (juce::String::fromUTF8 ("DE-ESS: cuántos dB está reduciendo el de-esser en las sibilancias."));
+    mRider->setHelp (juce::String::fromUTF8 ("RIDER: dB que el Vocal Rider está subiendo (derecha) o bajando (izquierda) el volumen."));
+    presetBox.setTooltip (juce::String::fromUTF8 ("PRESETS: ajustes listos para distintos estilos de voz. Cargar uno reinicia los controles (conserva Input y Output)."));
+    prevBtn.setTooltip (juce::String::fromUTF8 ("Preset anterior")); nextBtn.setTooltip (juce::String::fromUTF8 ("Preset siguiente"));
+    pageBtn[0].setTooltip (juce::String::fromUTF8 ("DYNAMICS: Gate, De-Esser, Vocal Rider y Compressor (controlan el volumen y las sibilancias)."));
+    pageBtn[1].setTooltip (juce::String::fromUTF8 ("EQ: ecualizador de 6 bandas y filtro Low Cut (controlan el tono)."));
+    pageBtn[2].setTooltip (juce::String::fromUTF8 ("COLOR: Saturation, Air y Doubler (calidez, brillo y ancho)."));
+    pageBtn[3].setTooltip (juce::String::fromUTF8 ("SPACE: Delay y Reverb (eco y espacio)."));
+
+    hintLabel.setJustificationType (juce::Justification::centredLeft);
+    hintLabel.setFont (juce::Font (juce::FontOptions (13.f)));
+    hintLabel.setColour (juce::Label::textColourId, text);
+    hintLabel.setMinimumHorizontalScale (0.8f);
+    addAndMakeVisible (hintLabel);
 
     // ---------------------------------------------------------- pagina 0: dinamica
     gateP = std::make_unique<SectionPanel> (s, "Gate", cDyn, ID::gateOn, 5);
     gateP->addKnob (ID::gateThresh, "Threshold"); gateP->addKnob (ID::gateRange, "Range");
     gateP->addKnob (ID::gateAttack, "Attack");    gateP->addKnob (ID::gateHold, "Hold"); gateP->addKnob (ID::gateRelease, "Release");
 
-    deessP = std::make_unique<SectionPanel> (s, "De-Esser", cDyn, ID::deessOn, 3);
+    deessP = std::make_unique<SectionPanel> (s, "De-Esser", cDyn, ID::deessOn, 4);
     deessP->addKnob (ID::deessFreq, "Frequency"); deessP->addKnob (ID::deessThresh, "Threshold");
     deessP->addKnob (ID::deessRange, "Max Red."); deessP->addCombo (ID::deessMode, "Mode");
 
@@ -124,12 +141,14 @@ VoxForgeEditor::VoxForgeEditor (VoxForgeProcessor& p) : juce::AudioProcessorEdit
     for (auto* m : { mComp.get(), mDeess.get(), mRider.get() }) addAndMakeVisible (m);
 
     setResizable (true, true);
-    setResizeLimits (840, 555, 1680, 1110);
-    getConstrainer()->setFixedAspectRatio (1120.0 / 740.0);
-    setSize (1120, 740);
+    setResizeLimits (840, 578, 1680, 1155);
+    getConstrainer()->setFixedAspectRatio (1120.0 / 770.0);
+    setSize (1120, 770);
 
     pageBtn[0].setToggleState (true, juce::dontSendNotification);
     showPage (0);
+    updateDelayView();
+    updateHint();
     startTimerHz (15);
 }
 
@@ -142,15 +161,34 @@ void VoxForgeEditor::showPage (int i)
     pageBtn[i].setToggleState (true, juce::dontSendNotification);
 }
 
+void VoxForgeEditor::updateDelayView()
+{
+    int st = proc.apvts.getRawParameterValue (ID::dlySync)->load() > 0.5f ? 1 : 0;
+    if (st == lastSyncState) return;
+    lastSyncState = st;
+    dlyNoteL->setVisible (st == 1); dlyNoteR->setVisible (st == 1);
+    dlyTimeL->setVisible (st == 0); dlyTimeR->setVisible (st == 0);
+}
+
+void VoxForgeEditor::updateHint()
+{
+    juce::String t;
+    auto* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+    if (c != nullptr && (c == this || isParentOf (c)))
+        for (; c != nullptr && c != this; c = c->getParentComponent())
+            if (auto* tc = dynamic_cast<juce::TooltipClient*> (c))
+            {
+                auto s = tc->getTooltip();
+                if (s.isNotEmpty()) { t = s; break; }
+            }
+    if (t.isEmpty()) t = juce::String::fromUTF8 ("Pasa el mouse sobre cualquier control para ver qué hace.");
+    if (t != lastHint) { lastHint = t; hintLabel.setText (t, juce::dontSendNotification); }
+}
+
 void VoxForgeEditor::timerCallback()
 {
-    bool sync = proc.apvts.getRawParameterValue (ID::dlySync)->load() > 0.5f;
-    if (sync != lastSync || (dlyNoteL && dlyNoteL->isVisible() != sync))
-    {
-        lastSync = sync;
-        dlyNoteL->setVisible (sync);  dlyNoteR->setVisible (sync);
-        dlyTimeL->setVisible (! sync); dlyTimeR->setVisible (! sync);
-    }
+    updateDelayView();
+    updateHint();
 }
 
 void VoxForgeEditor::paint (juce::Graphics& g)
@@ -163,12 +201,16 @@ void VoxForgeEditor::paint (juce::Graphics& g)
     g.drawText ("VOXFORGE", 18, 6, 220, 32, juce::Justification::left);
     g.setColour (dim); g.setFont (juce::Font (juce::FontOptions (11.f)));
     g.drawText ("VOCAL PRODUCTION SUITE", 20, 34, 220, 16, juce::Justification::left);
+    g.setColour (Colour (0xff101216)); g.fillRect (0, getHeight() - 32, getWidth(), 32);
+    g.setColour (cDyn.withAlpha (0.6f)); g.fillRect (0, getHeight() - 32, getWidth(), 1);
 }
 
 void VoxForgeEditor::resized()
 {
     auto r = getLocalBounds();
     auto head = r.removeFromTop (58);
+    auto hintArea = r.removeFromBottom (32);
+    hintLabel.setBounds (hintArea.reduced (14, 3));
     auto master = r.removeFromBottom (118);
     auto tabs = r.removeFromTop (36);
     auto area = r.reduced (6, 2);
@@ -230,7 +272,7 @@ void VoxForgeEditor::resized()
     int mw = m.getWidth();
     masterP->setBounds (m.removeFromLeft ((int) (mw * 0.36f)));
     limP->setBounds (m.removeFromLeft ((int) (mw * 0.15f)));
-    orderCombo->setBounds (m.removeFromLeft ((int) (mw * 0.17f)).reduced (4, 24));
+    orderCombo->setBounds (m.removeFromLeft ((int) (mw * 0.17f)).reduced (4, 8));
     auto mt = m.reduced (14, 26);
     int rh = mt.getHeight() / 3;
     mComp->setBounds (mt.removeFromTop (rh)); mDeess->setBounds (mt.removeFromTop (rh)); mRider->setBounds (mt.removeFromTop (rh));
